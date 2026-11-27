@@ -81,15 +81,14 @@ extension FileSearchSuite {
         func restoredAccessRequiresAFreshScan(_ manualRetry: Bool) async throws {
             let scratch = try ScratchDirectory("index-regrant")
             let home = try Self.canonicalDirectory(scratch)
-            let root = home.appending(path: "scope")
+            // `Library` holds protected data, so a scope there is one that needs Full Disk Access.
+            let root = home.appending(path: "Library")
             let directory = home.appending(path: "cache")
             let cache = directory.appending(path: FileIndexSnapshot.fileName)
             try Self.write(root.appending(path: "earlierfile.txt"))
             var granted = true
             let indexer = FileIndexer(directory: directory, hasFullDiskAccess: { granted })
-            indexer.apply(
-                FileSearchPolicy(
-                    scopes: [root.path], ignorePatterns: [], includesHiddenFiles: false, homeDirectory: home))
+            indexer.apply(Self.policy(scope: root, home: home))
             indexer.setEnabled(true)
             defer { indexer.setEnabled(false) }
             await indexer.buildTask?.value
@@ -118,6 +117,41 @@ extension FileSearchSuite {
             await rebuild.value
             #expect(indexer.status == .failed)
             #expect(!indexer.hasIndex)
+        }
+
+        @MainActor
+        @Test func aScopeThatAvoidsProtectedFoldersIndexesWithoutFullDiskAccess() async throws {
+            let scratch = try ScratchDirectory("index-scoped-access")
+            let home = try Self.canonicalDirectory(scratch)
+            let root = home.appending(path: "scope")
+            try Self.write(root.appending(path: "plainfile.txt"))
+            let indexer = FileIndexer(directory: home.appending(path: "cache"), hasFullDiskAccess: { false })
+            indexer.apply(Self.policy(scope: root, home: home))
+            indexer.setEnabled(true)
+            defer { indexer.setEnabled(false) }
+            #expect(indexer.fullDiskRoots.isEmpty)
+            await indexer.buildTask?.value
+            let isReady = if case .ready = indexer.status { true } else { false }
+            #expect(isReady)
+            #expect(try results(in: indexer.index, matching: "plainfile").count == 1)
+            indexer.refreshAccess()
+            #expect(indexer.hasIndex, "with nothing to grant, a refresh keeps the index")
+        }
+
+        @MainActor
+        @Test func aScopeThatReachesAProtectedFolderWaitsForFullDiskAccess() throws {
+            let scratch = try ScratchDirectory("index-needs-access")
+            let home = try Self.canonicalDirectory(scratch)
+            let root = home.appending(path: "Library")
+            try Self.write(root.appending(path: "protected.txt"))
+            let indexer = FileIndexer(directory: home.appending(path: "cache"), hasFullDiskAccess: { false })
+            indexer.apply(Self.policy(scope: root, home: home))
+            indexer.setEnabled(true)
+            defer { indexer.setEnabled(false) }
+            #expect(indexer.fullDiskRoots == [root.standardizedFileURL.path])
+            #expect(indexer.status == .needsAccess)
+            #expect(!indexer.hasIndex)
+            #expect(indexer.buildTask == nil)
         }
 
         @Test func mappedSnapshotKeepsTheTreeAndInternsSharedNames() throws {
@@ -384,6 +418,14 @@ extension FileSearchSuite {
             .volumeSupportsCaseSensitiveNames == false
 
         private static let stamp = Date(timeIntervalSince1970: 2_000_000_000)
+
+        /// A scope's root is standardized, which drops `/private` from a scratch path, so the policy's
+        /// home must be too for the root to read as lying inside it.
+        private static func policy(scope: URL, home: URL) -> FileSearchPolicy {
+            FileSearchPolicy(
+                scopes: [scope.path], ignorePatterns: [], includesHiddenFiles: false,
+                homeDirectory: home.standardizedFileURL)
+        }
 
         private static func canonicalDirectory(_ scratch: ScratchDirectory) throws -> URL {
             let values = try scratch.url.resourceValues(forKeys: [.canonicalPathKey])

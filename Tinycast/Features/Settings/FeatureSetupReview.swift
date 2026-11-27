@@ -72,7 +72,11 @@ struct FeatureSetupReview: View {
                 } label: {
                     Text(feature.title)
                     if feature == .pane(.fileSearch) {
-                        Text("Indexes your disk for instant results. Needs Full Disk Access.")
+                        Text(
+                            """
+                            Indexes your search scopes for instant results. Full Disk Access is needed \
+                            only for protected folders.
+                            """)
                     } else if feature == .pane(.snippets) {
                         Text("Review keystroke access before using snippet keywords.")
                     }

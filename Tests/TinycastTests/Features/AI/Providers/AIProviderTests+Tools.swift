@@ -169,14 +169,14 @@ extension AISuite.AIProviderTests {
         #expect(connection.capabilities(for: "m").webSearch == route.searches)
     }
 
-    @Test func anthropicsSearchRidesBesideTheClientToolsAsItsServerTool() throws {
+    @Test func anthropicsSearchAndFetchRideBesideTheClientToolsAsItsServerTools() throws {
         let tool = AITool(name: "files__read", description: "Read", parameters: .object([:]), origin: "Files")
         let body = AIRequestBody.make(
             AIRequest(messages: [AIMessage(role: .user, text: "news")], webSearch: true, tools: [tool]),
             configuration: ToolsFixtures.anthropicDefault)
         let tools = try #require(body["tools"] as? [[String: Any]])
-        #expect(tools.map { $0["name"] as? String } == [tool.name, "web_search"])
-        #expect(tools.last?["type"] as? String == "web_search_20250305")
+        #expect(tools.map { $0["name"] as? String } == [tool.name, "web_search", "web_fetch"])
+        #expect(tools.dropFirst().first?["type"] as? String == "web_search_20250305")
     }
 
     @Test func searchOffAddsNoTool() {
